@@ -1,0 +1,5 @@
+{"id_transaksi": "T001", "kode_menu": "M01", "waktu": "2026-12-20T12:00:10+08:00", "jumlah": 2, "status": "sukses", "pembayaran": "tunai", "gerai": "A", "kasir": "K01", "jenis_pesanan": "bungkus", "sesi": "latihan"}
+{"id_transaksi": "T002", "kode_menu": "M02", "waktu": "2026-12-20T12:01:05+08:00", "jumlah": 1, "status": "sukses", "pembayaran": "tunai", "gerai": "A", "kasir": "K01", "jenis_pesanan": "bungkus", "sesi": "latihan"}
+{"id_transaksi": "T001", "kode_menu": "M01", "waktu": "2026-12-20T12:00:10+08:00", "jumlah": 2, "status": "sukses", "pembayaran": "tunai", "gerai": "A", "kasir": "K01", "jenis_pesanan": "bungkus", "sesi": "latihan"}
+{"id_transaksi": "T003", "kode_menu": "M01", "waktu": "2026-12-20T12:01:15+08:00", "jumlah": -1, "status": "sukses", "pembayaran": "tunai", "gerai": "A", "kasir": "K01", "jenis_pesanan": "bungkus", "sesi": "latihan"}
+{"id_transaksi": "T004", "kode_menu": "M01", "waktu": "2026-12-20T12:01:20+08:00", "jumlah": 1, "status": "gagal", "pembayaran": "qris", "gerai": "A", "kasir": "K01", "jenis_pesanan": "bungkus", "sesi": "latihan"}

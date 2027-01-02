@@ -1,73 +1,131 @@
-# Proyek Akhir: Analisis Transaksi Kantin Real-Time
+# Analisis Data Transaksi Real-Time: Kantin Kampus
 
-Kafka -> Spark Structured Streaming -> Iceberg (MinIO) -> ClickHouse -> Metabase
+Proyek akhir Analitik dan Skalabilitas Data. Angka di dashboard berubah setiap ada transaksi baru.
 
-## Menjalankan (di folder ini)
-    docker compose up -d
-    docker compose ps
-    docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --topic kantin_uji --partitions 1
-    docker compose exec spark bash /home/iceberg/lab/scripts/run_pipeline.sh
+**Anggota:** Gede Andika Ardana, I Komang Andika Surya Saputra
 
-Di terminal lain (tunggu pipeline siap):
+## Alur data
 
-    docker compose exec tools python scripts/generator.py --file data/transaksi.jsonl
+```mermaid
+flowchart LR
+  G[Generator Python] --> K[Kafka: kantin_uji]
+  K --> S[Spark Structured Streaming]
+  M[(menu.csv)] --> S
+  S --> B[(Bronze)]
+  S --> V[(Silver)]
+  S --> R[(Rejected)]
+  V --> O[(Gold)]
+  O --> C[(ClickHouse)]
+  C --> D[Metabase]
+```
+Tabel Bronze, Silver, Gold, dan Rejected berformat Iceberg dan tersimpan di MinIO.
 
-Hasil yang diharapkan: Bronze 5, Silver 3, Rejected 2, pendapatan 25000.
+## Prasyarat
+- Docker Desktop (Compose v2), memori untuk Docker sekitar 8 GB.
+- Internet saat pertama kali (mengunduh image, paket Python, dan konektor Kafka).
+- Port kosong: 3000, 4040, 8088, 8123, 8181, 8888, 9000, 9001, 19000, 19092.
+- Matikan dulu container praktikum lain yang memakai nama `lab-*`.
+
+## Isi folder
+| Lokasi | Isi |
+|---|---|
+| `docker-compose.yml` | semua layanan |
+| `scripts/generator.py` | pengirim transaksi |
+| `scripts/pipeline.py`, `run_pipeline.sh` | pemrosesan Spark dan skema tabel Iceberg |
+| `scripts/latensi.py` | pengukur latensi |
+| `scripts/dashboard.py` | pembuat dashboard Metabase |
+| `sql/` | skema ClickHouse, kueri analisis, uji volume |
+| `data/` | menu dan pesan contoh |
+| `docs/tata_kelola.md` | asal data dan matriks akses |
+
+## Menjalankan
+Semua perintah dijalankan dari folder proyek.
+
+1. Nyalakan layanan, lalu periksa statusnya (`minio-init` berstatus exited itu normal).
+
+       docker compose up -d
+       docker compose ps
+
+2. Buat topik (cukup sekali).
+
+       docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --topic kantin_uji --partitions 1
+
+3. Jalankan pipeline dan biarkan terminalnya terbuka.
+
+       docker compose exec spark bash /home/iceberg/lab/scripts/run_pipeline.sh
+
+4. Di terminal kedua, kirim lima pesan contoh.
+
+       docker compose exec tools python scripts/generator.py --file data/transaksi.jsonl
+
+5. Buat dashboard (sekali saja, setelah Metabase siap, sekitar 2 menit).
+
+       docker compose exec tools python scripts/dashboard.py
+
+   Buka http://localhost:3000. Email dan kata sandi lab tercetak di akhir skrip.
+
+## Contoh masukan dan hasil yang seharusnya muncul
+Satu baris `data/transaksi.jsonl`:
+
+    {"id_transaksi": "T001", "kode_menu": "M01", "waktu": "2026-12-20T12:00:10+08:00", "jumlah": 2, "status": "sukses", "pembayaran": "tunai", "gerai": "A", "kasir": "K01", "jenis_pesanan": "bungkus", "sesi": "latihan"}
+
+Lima pesan berisi T001, T002, salinan T001, T003 (jumlah -1), dan T004 (pembayaran gagal).
+
+| Pemeriksaan | Hasil |
+|---|---|
+| Bronze / Silver / Rejected / Gold | 5 / 3 / 2 / 3 |
+| Sukses / gagal / unit / pendapatan | 2 / 1 / 3 / 25000 |
+
+Setelah `--file data/tambahan.jsonl` (T005): transaksi valid 4, sukses 3, unit 4, pendapatan 30000, gagal 25%.
+
+Cek tabel Iceberg:
+
+    docker compose exec spark spark-sql --conf spark.sql.catalog.demo.s3.path-style-access=true -e "SELECT count(*) FROM demo.kantin.silver"
+
+Cek ClickHouse:
 
     docker compose exec clickhouse clickhouse-client --user labadmin --password clickhouse-lab-only -q "SELECT sum(sukses), sum(gagal), sum(unit), sum(pendapatan) FROM kantin.penjualan FINAL WHERE sesi='latihan'"
 
-Lalu kirim T005 (total harus jadi 30000):
+## Alamat layanan
+| Layanan | Alamat |
+|---|---|
+| Metabase | http://localhost:3000 |
+| Spark UI (saat pipeline hidup) | http://localhost:4040 |
+| Kafka UI | http://localhost:8088 |
+| MinIO | http://localhost:9001 |
 
-    docker compose exec tools python scripts/generator.py --file data/tambahan.jsonl
+## Menghentikan
+1. `Ctrl+C` di terminal pipeline.
+2. `docker compose stop` (atau `docker compose down`). Data tetap tersimpan di volume.
 
-Hentikan: `docker compose down` (tambahkan `-v` untuk MENGHAPUS semua data).
+`docker compose down -v` **menghapus semua data**. Jika dipakai, hapus juga folder `checkpoints`.
 
-## Dashboard (Metabase, http://localhost:3000)
-Tambah database ClickHouse: host `clickhouse`, port `8123`, database `kantin`, user `dashboard`, password `dashboard-lab-only`.
-Buat pertanyaan SQL dari `sql/analisis.sql`. Filter: ganti `sesi='latihan'` menjadi `sesi={{sesi}}`,
-dan tambahkan filter gerai dengan `[[AND gerai={{gerai}}]]`. Aktifkan auto-refresh 1 menit.
+## Pemulihan setelah Spark berhenti
+    docker compose restart spark
+    docker compose exec spark bash /home/iceberg/lab/scripts/run_pipeline.sh
 
-## Uji volume (1 juta baris)
-    docker compose exec -T clickhouse clickhouse-client --user labadmin --password clickhouse-lab-only --multiquery --time < sql/uji_volume.sql
-(Di PowerShell: `Get-Content sql/uji_volume.sql | docker compose exec -T clickhouse ...`)
-Catat CPU/RAM dengan `docker stats`.
+Checkpoint yang sama dipakai, sehingga pesan yang masuk selama Spark mati tetap diproses.
+Batch yang terulang tidak menggandakan data karena penulisan memakai MERGE.
 
-## Uji beban 15 menit
-    docker compose exec tools python scripts/generator.py --rate 10  --duration 300 --sesi beban_01 --start 1
-    docker compose exec tools python scripts/generator.py --rate 50  --duration 300 --sesi beban_01 --start 3001
-    docker compose exec tools python scripts/generator.py --rate 100 --duration 300 --sesi beban_01 --start 18001
-Jalankan berurutan (jeda antar perintah sangat singkat; bila dosen meminta benar-benar tanpa jeda, gabungkan jadi satu jadwal laju di generator).
-Pantau http://localhost:4040 (tab Structured Streaming).
+## Pengujian
+- **Data terlambat:** kirim `data/terlambat_1.jsonl`, lalu `data/terlambat_2.jsonl`. Menit 12.00 sesi `terlambat` naik dari 10000 ke 15000. Semua pesan terlambat diterima.
+- **Volume:** `sql/uji_volume.sql` (ganti angka pada `numbers()` untuk 100.000, 500.000, 1.000.000).
+- **Beban:** jalankan generator dengan `--rate 10`, `50`, lalu `100`, masing-masing `--duration 300`, memakai `--sesi` yang sama dan `--start` 1, 3001, 18001.
+- **Latensi:** `docker compose exec tools python scripts/latensi.py --kali 25 --jeda 30`
 
-## Uji pemulihan
-1. Jalankan generator (`--sesi pulih_01`), lalu hentikan pipeline dengan Ctrl+C. Generator tetap jalan.
-2. Pastikan proses Spark benar-benar berhenti, lalu jalankan lagi `run_pipeline.sh` (checkpoint sama).
-3. Cocokkan jumlah terkirim dengan `sum(sukses)+sum(gagal)` untuk sesi itu.
+## Hasil pengujian (30 Desember 2026)
+| Uji | Hasil |
+|---|---|
+| Lima pesan | sesuai tabel di atas |
+| Median kueri 100 ribu / 500 ribu / 1 juta baris | 9 / 18 / 23 ms |
+| Beban 15 menit (beban_02) | 48.000 dari 48.000 tercatat |
+| Latensi sampai ClickHouse | median 10,2 detik, satu lonjakan 169,4 detik (penyebab belum diketahui) |
+| Pemulihan Spark | 3.000 terkirim, 3.000 di Silver dan ClickHouse |
 
-## Snapshot / time travel (Spark SQL)
-    SELECT * FROM demo.kantin.silver.snapshots;
-    SELECT count(*) FROM demo.kantin.silver VERSION AS OF <snapshot_id>;
+## Kendala yang pernah muncul
+- `UnknownHostException: warehouse.minio` pada `spark-sql`: tambahkan opsi `path-style-access=true` seperti contoh di atas.
+- `container name already in use`: hentikan proyek lama, misalnya `docker compose -p praktikum-streaming down`.
+- `Connection refused` dari `dashboard.py`: Metabase belum siap, tunggu lalu ulangi.
 
-## Kebijakan data terlambat
-Semua pesan terlambat tetap diterima; rekap menit terkait dihitung ulang dari Silver.
-
-## Status pengujian
-Sudah diuji: logika validasi, deduplikasi, pengulangan batch, rekap, dan total (Spark lokal + tabel Parquet sebagai
-pengganti Iceberg, chDB sebagai pengganti ClickHouse).
-BELUM diuji: Docker Compose, koneksi Kafka, Iceberg/MinIO, Metabase, generator, dan uji beban.
-
-## Cek tabel Iceberg
-    docker compose exec spark spark-sql --conf spark.sql.catalog.demo.s3.path-style-access=true -e "SELECT count(*) FROM demo.kantin.silver"
-
-## Uji data terlambat dan perbandingan snapshot
-1. `docker compose exec tools python scripts/generator.py --file data/terlambat_1.jsonl`, tunggu BATCH selesai.
-2. Catat snapshot_id terakhir: `SELECT committed_at, snapshot_id FROM demo.kantin.silver.snapshots ORDER BY committed_at`
-3. `docker compose exec tools python scripts/generator.py --file data/terlambat_2.jsonl` (waktu kejadian 12:00:50).
-4. Di ClickHouse: pendapatan menit 12:00 sesi `terlambat` naik dari 10000 menjadi 15000.
-5. Catat snapshot_id baru, lalu bandingkan: `SELECT count(*) FROM demo.kantin.silver VERSION AS OF <id>` (selisih 1 baris).
-
-Toleransi yang diamati dalam uji ini 2 menit; pesan di luar batas itu juga tetap diterima.
-
-## Latensi sampai ClickHouse (jalankan saat uji beban)
-    docker compose exec tools python scripts/latensi.py --kali 10 --jeda 30
-Hasil di `hasil/latensi.csv`. Latensi di dashboard = angka ini ditambah jeda auto-refresh Metabase.
+## Keamanan
+Kata sandi bawaan hanya untuk lab lokal. Untuk menggantinya, salin `.env.example` menjadi `.env` sebelum layanan pertama kali dibuat. Berkas `.env` tidak diunggah.
